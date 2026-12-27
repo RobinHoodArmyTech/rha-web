@@ -1,13 +1,14 @@
 import { db } from "@/core/db";
-import { sendCsvEmail } from "@/core/services/backend/email/emailService";
+import { sendCsvEmail, sendTextEmail } from "@/core/services/backend/email/emailService";
 import {
+  assertSummaryEmailSize,
   buildCsv as buildCsvFile,
   getSummaryRecipient,
+  isValidEmailAddress,
   sendSummaryCsvChunks,
 } from "./signupJobSummary";
 
 const TIME_ZONE = "Asia/Kolkata";
-const MAX_RAW_EMAIL_BYTES = 9 * 1024 * 1024;
 const REPORT_HEADERS = ["Full Name", "Email", "Mobile Number", "City"];
 
 interface City {
@@ -105,7 +106,7 @@ function getValidRecipients(emails: Array<string | null>): string[] {
   const recipients = [...new Set(emails.map((email) => email?.trim()).filter((email): email is string => !!email))];
   if (recipients.length === 0) throw new Error("No city email addresses are configured");
 
-  const invalid = recipients.find((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+  const invalid = recipients.find((email) => !isValidEmailAddress(email));
   if (invalid) throw new Error("A city email address is invalid");
   return recipients;
 }
@@ -251,11 +252,16 @@ async function beginDelivery(cityId: number, period: ReportingPeriod): Promise<D
   return { id: Number(id), status: "pending", attempts: 1, signupCount: null };
 }
 
-async function processCity(city: City, period: ReportingPeriod): Promise<boolean> {
+type CityDeliveryOutcome =
+  | { cityName: string; status: "sent"; signupCount: number }
+  | { cityName: string; status: "skipped" }
+  | { cityName: string; status: "failed"; error: string };
+
+async function processCity(city: City, period: ReportingPeriod): Promise<CityDeliveryOutcome> {
   const delivery = await beginDelivery(city.cityId, period);
   if (!delivery) {
     console.info(`Skipped ${city.cityName}: report for ${period.start} to ${period.end} was already sent.`);
-    return true;
+    return { cityName: city.cityName, status: "skipped" };
   }
 
   try {
@@ -277,10 +283,7 @@ async function processCity(city: City, period: ReportingPeriod): Promise<boolean
       `Reporting period: ${period.start} to ${period.end} (Asia/Kolkata).`,
       `Total signups: ${signups.length}.`,
     ].join("\n");
-    const rawEmailBytes = Buffer.byteLength(csv, "utf8") * 4 / 3 + Buffer.byteLength(message, "utf8") * 4 / 3;
-    if (rawEmailBytes > MAX_RAW_EMAIL_BYTES) {
-      throw new Error("CSV attachment exceeds the safe email size limit");
-    }
+    assertSummaryEmailSize(csv, message);
 
     await sendCsvEmail({
       to: recipients,
@@ -294,15 +297,58 @@ async function processCity(city: City, period: ReportingPeriod): Promise<boolean
       .where({ id: delivery.id })
       .update({ status: "sent", sentAt: db.fn.now(), lastError: null, updatedAt: db.fn.now() });
     console.info(`Sent ${city.cityName}: ${signups.length} signups for ${period.start} to ${period.end}.`);
-    return true;
+    return { cityName: city.cityName, status: "sent", signupCount: signups.length };
   } catch (error) {
     const reason = errorMessage(error);
     await db("signup_report_deliveries")
       .where({ id: delivery.id })
       .update({ status: "failed", lastError: reason, updatedAt: db.fn.now() });
     console.error(`Failed ${city.cityName} report for ${period.start} to ${period.end}: ${reason}`);
-    return false;
+    return { cityName: city.cityName, status: "failed", error: reason };
   }
+}
+
+function buildSummaryText(
+  period: ReportingPeriod,
+  totalSignups: number,
+  outcomes: CityDeliveryOutcome[],
+): string {
+  const sentOutcomes = outcomes.filter((outcome) => outcome.status === "sent");
+  const skippedOutcomes = outcomes.filter((outcome) => outcome.status === "skipped");
+  const failedOutcomes = outcomes.filter((outcome) => outcome.status === "failed");
+
+  const lines = [
+    totalSignups > 0
+      ? "Attached is the signup summary for all cities."
+      : "No signups were recorded for any city in this reporting period.",
+    `Reporting period: ${period.start} to ${period.end} (Asia/Kolkata).`,
+    `Total signups: ${totalSignups}.`,
+    `City reports: ${sentOutcomes.length} sent, ${skippedOutcomes.length} skipped (already sent), ${failedOutcomes.length} failed.`,
+  ];
+
+  if (sentOutcomes.length > 0) {
+    lines.push(
+      "",
+      "Sent cities:",
+      ...sentOutcomes.map((outcome) => `- ${outcome.cityName} (${outcome.signupCount})`),
+    );
+  }
+  if (skippedOutcomes.length > 0) {
+    lines.push(
+      "",
+      "Skipped cities (already sent):",
+      ...skippedOutcomes.map((outcome) => `- ${outcome.cityName}`),
+    );
+  }
+  if (failedOutcomes.length > 0) {
+    lines.push(
+      "",
+      "Failed cities (rerun the job to retry):",
+      ...failedOutcomes.map((outcome) => `- ${outcome.cityName}: ${outcome.error}`),
+    );
+  }
+
+  return lines.join("\n");
 }
 
 async function main(): Promise<void> {
@@ -310,38 +356,48 @@ async function main(): Promise<void> {
   const summaryRecipient = getSummaryRecipient();
   const startUtc = formatUtcForMysql(period.startUtc);
   const endUtc = formatUtcForMysql(period.endUtc);
-  const cities = await getCitiesWithSignups(
-    startUtc,
-    endUtc,
-  );
-  const summarySignups = await getSummarySignups(startUtc, endUtc);
-  const summaryText = [
-    `Attached is the signup summary for all cities.`,
-    `Reporting period: ${period.start} to ${period.end} (Asia/Kolkata).`,
-    `Total signups: ${summarySignups.length}.`,
-  ].join("\n");
+  const cities = await getCitiesWithSignups(startUtc, endUtc);
   console.info(`Processing signup reports for ${period.start} to ${period.end} (Asia/Kolkata).`);
 
-  let failed = false;
+  const outcomes: CityDeliveryOutcome[] = [];
   for (const city of cities) {
-    if (!(await processCity(city, period))) failed = true;
+    outcomes.push(await processCity(city, period));
   }
-  if (failed) throw new Error("One or more city signup reports failed; rerun the job to retry failed cities.");
 
-  await sendSummaryCsvChunks({
-    recipient: summaryRecipient,
-    subject: `Signup summary - all cities - ${period.start} to ${period.end}`,
-    text: summaryText,
-    filename: `signup-summary-${period.start}-to-${period.end}.csv`,
-    headers: REPORT_HEADERS,
-    rows: summarySignups.map((row) => [
-      row.fullName,
-      row.email,
-      row.mobileNumber,
-      row.cityName,
-    ]),
-  });
-  console.info(`Sent all-city signup summary with ${summarySignups.length} signup(s).`);
+  const failedCount = outcomes.filter((outcome) => outcome.status === "failed").length;
+  const summarySignups = await getSummarySignups(startUtc, endUtc);
+  const summaryText = buildSummaryText(period, summarySignups.length, outcomes);
+  const summarySubject = `Signup summary - all cities - ${period.start} to ${period.end}${
+    failedCount > 0 ? " (with city failures)" : ""
+  }`;
+
+  if (summarySignups.length === 0) {
+    await sendTextEmail({
+      to: summaryRecipient,
+      subject: summarySubject,
+      text: summaryText,
+    });
+    console.info("Sent all-city signup summary (0 signups, no CSV attachment).");
+  } else {
+    await sendSummaryCsvChunks({
+      recipient: summaryRecipient,
+      subject: summarySubject,
+      text: summaryText,
+      filename: `signup-summary-${period.start}-to-${period.end}.csv`,
+      headers: REPORT_HEADERS,
+      rows: summarySignups.map((row) => [
+        row.fullName,
+        row.email,
+        row.mobileNumber,
+        row.cityName,
+      ]),
+    });
+    console.info(`Sent all-city signup summary with ${summarySignups.length} signup(s).`);
+  }
+
+  if (failedCount > 0) {
+    throw new Error("One or more city signup reports failed; rerun the job to retry failed cities.");
+  }
   console.info(`Finished processing ${cities.length} city report(s).`);
 }
 

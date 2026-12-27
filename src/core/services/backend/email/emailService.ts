@@ -25,6 +25,21 @@ export async function sendSignupEmail(email: string, cityId: number) {
   return sendEmail({ to: email, subject, html });
 }
 
+interface SendTextEmailOptions {
+  to: string;
+  subject: string;
+  text: string;
+}
+
+export async function sendTextEmail({ to, subject, text }: SendTextEmailOptions) {
+  return getSMTPTransport().sendMail({
+    from: getEmailFromAddress(),
+    to,
+    subject,
+    text,
+  });
+}
+
 interface SendCsvEmailOptions {
   to: string[];
   subject: string;
@@ -35,10 +50,13 @@ interface SendCsvEmailOptions {
 
 export async function sendCsvEmail({ to, subject, text, filename, csv }: SendCsvEmailOptions) {
   const safeFilename = filename.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const recipients =
+    to.length === 1
+      ? { to: to[0] }
+      : { to: "undisclosed-recipients:;", bcc: to };
   return getSMTPTransport().sendMail({
     from: getEmailFromAddress(),
-    to: "undisclosed-recipients:;",
-    bcc: to,
+    ...recipients,
     subject,
     text,
     attachments: [{ filename: safeFilename, content: csv, contentType: "text/csv; charset=utf-8" }],

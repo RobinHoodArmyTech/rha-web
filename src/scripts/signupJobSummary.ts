@@ -3,12 +3,17 @@ import { sendCsvEmail } from "@/core/services/backend/email/emailService";
 const MAX_EMAIL_BYTES = 9 * 1024 * 1024;
 const MAX_CSV_CHUNK_BYTES = 6 * 1024 * 1024;
 export const MAX_SUMMARY_RECORDS_PER_EMAIL = 500;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export type CsvValue = string | number | null;
 
+export function isValidEmailAddress(email: string): boolean {
+  return EMAIL_PATTERN.test(email);
+}
+
 export function getSummaryRecipient(): string {
   const recipient = process.env.SUMMARY_EMAIL?.trim();
-  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+  if (!recipient || !isValidEmailAddress(recipient)) {
     throw new Error("SUMMARY_EMAIL must be configured with a valid email address");
   }
   return recipient;
@@ -65,9 +70,16 @@ export function buildCsvChunks(headers: string[], rows: CsvValue[][]): string[] 
   return chunks;
 }
 
+function estimateBase64MimeBytes(utf8Bytes: number): number {
+  const base64Bytes = Math.ceil(utf8Bytes / 3) * 4;
+  const crlfBytes = Math.ceil(base64Bytes / 76) * 2;
+  return base64Bytes + crlfBytes;
+}
+
 export function assertSummaryEmailSize(csv: string, text: string): void {
   const encodedBytes =
-    (Buffer.byteLength(csv, "utf8") + Buffer.byteLength(text, "utf8")) * 4 / 3;
+    estimateBase64MimeBytes(Buffer.byteLength(csv, "utf8")) +
+    estimateBase64MimeBytes(Buffer.byteLength(text, "utf8"));
   if (encodedBytes > MAX_EMAIL_BYTES) {
     throw new Error("CSV attachment exceeds the safe email size limit");
   }
@@ -87,14 +99,13 @@ export async function sendSummaryCsvChunks(options: {
     ? options.filename.slice(0, -fileExtension.length)
     : options.filename;
 
-  for (let index = 0; index < chunks.length; index += 1) {
+  const isChunked = chunks.length > 1;
+  const messages = chunks.map((csv, index) => {
     const part = index + 1;
-    const isChunked = chunks.length > 1;
     const partLabel = `part ${part} of ${chunks.length}`;
     const text = isChunked ? `${options.text}\nAttachment ${partLabel}.` : options.text;
-    const csv = chunks[index];
     assertSummaryEmailSize(csv, text);
-    await sendCsvEmail({
+    return {
       to: [options.recipient],
       subject: isChunked ? `${options.subject} (${partLabel})` : options.subject,
       text,
@@ -102,7 +113,10 @@ export async function sendSummaryCsvChunks(options: {
         ? `${baseFilename}-part-${part}-of-${chunks.length}.csv`
         : options.filename,
       csv,
-    });
+    };
+  });
+
+  for (const message of messages) {
+    await sendCsvEmail(message);
   }
 }
-

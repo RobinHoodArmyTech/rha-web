@@ -28,51 +28,42 @@ interface CleanupSignup {
   mobileNumber: string;
   age: number | null;
   cityId: number;
-  cityName: string;
-  createdAt: Date | string;
-  updatedAt: Date | string;
+  cityName: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 function formatUtcForMysql(date: Date): string {
   return date.toISOString().slice(0, 19).replace("T", " ");
 }
 
-function formatTimestamp(value: Date | string): string {
-  return value instanceof Date ? value.toISOString() : value;
-}
+async function getOldSignupsBatch(
+  cutoff: string,
+  lastId: number,
+): Promise<{ batch: CleanupSignup[]; hasMore: boolean }> {
+  const rows = await db.transaction(async (trx) => {
+    await trx.raw("SET time_zone = '+00:00'");
+    return trx("signups")
+      .leftJoin("cities", "signups.cityId", "cities.id")
+      .where("signups.createdAt", "<", cutoff)
+      .where("signups.id", ">", lastId)
+      .select(
+        "signups.id as id",
+        "signups.fullName as fullName",
+        "signups.email as email",
+        "signups.mobileNumber as mobileNumber",
+        "signups.age as age",
+        "signups.cityId as cityId",
+        "cities.cityName as cityName",
+        trx.raw("DATE_FORMAT(signups.createdAt, '%Y-%m-%dT%H:%i:%sZ') as createdAt"),
+        trx.raw("DATE_FORMAT(signups.updatedAt, '%Y-%m-%dT%H:%i:%sZ') as updatedAt"),
+      )
+      .orderBy("signups.id", "asc")
+      .limit(BATCH_SIZE + 1) as Promise<CleanupSignup[]>;
+  });
 
-async function getOldSignups(cutoff: string): Promise<CleanupSignup[]> {
-  const signups: CleanupSignup[] = [];
-  let lastId = 0;
-
-  while (true) {
-    const batch = await db.transaction(async (trx) => {
-      await trx.raw("SET time_zone = '+00:00'");
-      return trx("signups")
-        .join("cities", "signups.cityId", "cities.id")
-        .where("signups.createdAt", "<", cutoff)
-        .where("signups.id", ">", lastId)
-        .select(
-          "signups.id as id",
-          "signups.fullName as fullName",
-          "signups.email as email",
-          "signups.mobileNumber as mobileNumber",
-          "signups.age as age",
-          "signups.cityId as cityId",
-          "cities.cityName as cityName",
-          "signups.createdAt as createdAt",
-          "signups.updatedAt as updatedAt",
-        )
-        .orderBy("signups.id", "asc")
-        .limit(BATCH_SIZE) as Promise<CleanupSignup[]>;
-    });
-
-    if (batch.length === 0) break;
-    signups.push(...batch);
-    lastId = batch[batch.length - 1].id;
-  }
-
-  return signups;
+  const hasMore = rows.length > BATCH_SIZE;
+  return { batch: hasMore ? rows.slice(0, BATCH_SIZE) : rows, hasMore };
 }
 
 function getCsvRows(signups: CleanupSignup[]): CsvValue[][] {
@@ -84,46 +75,78 @@ function getCsvRows(signups: CleanupSignup[]): CsvValue[][] {
     signup.age,
     signup.cityId,
     signup.cityName,
-    formatTimestamp(signup.createdAt),
-    formatTimestamp(signup.updatedAt),
+    signup.createdAt,
+    signup.updatedAt,
   ]);
 }
 
 async function deleteOldSignups(): Promise<void> {
-  const cutoff = formatUtcForMysql(new Date(Date.now() - RETENTION_DAYS * DAY_IN_MILLISECONDS));
+  const now = new Date();
+  const runDate = now.toISOString().slice(0, 10);
+  const cutoffDate = new Date(now.getTime() - RETENTION_DAYS * DAY_IN_MILLISECONDS);
+  const cutoff = formatUtcForMysql(cutoffDate);
+  const cutoffIso = cutoffDate.toISOString().slice(0, 19) + "Z";
   const recipient = getSummaryRecipient();
-  const oldSignups = await getOldSignups(cutoff);
-  if (oldSignups.length === 0) {
+
+  let lastId = 0;
+  let batchNumber = 0;
+  let totalEmailed = 0;
+  let totalDeleted = 0;
+
+  while (true) {
+    const { batch, hasMore } = await getOldSignupsBatch(cutoff, lastId);
+    if (batch.length === 0) break;
+
+    batchNumber += 1;
+    const isMultiBatch = batchNumber > 1 || hasMore;
+    const subject = isMultiBatch
+      ? `Signup cleanup summary - ${runDate} (batch ${batchNumber})`
+      : `Signup cleanup summary - ${runDate}`;
+    const filename = isMultiBatch
+      ? `signup-cleanup-summary-${runDate}-batch-${batchNumber}.csv`
+      : `signup-cleanup-summary-${runDate}.csv`;
+    const textLines = [
+      `These signup records are older than ${RETENTION_DAYS} days and will be deleted after this summary email is sent.`,
+      `Cutoff (UTC): ${cutoffIso}.`,
+      `Records in this ${isMultiBatch ? `batch (${batchNumber})` : "summary"}: ${batch.length}.`,
+    ];
+
+    await sendSummaryCsvChunks({
+      recipient,
+      subject,
+      text: textLines.join("\n"),
+      filename,
+      headers: CLEANUP_HEADERS,
+      rows: getCsvRows(batch),
+    });
+    totalEmailed += batch.length;
+    console.info(`Sent cleanup summary batch ${batchNumber} covering ${batch.length} signup record(s).`);
+
+    const ids = batch.map(({ id }) => id);
+    const deleted = Number(
+      await db.transaction(async (trx) => {
+        return trx("signups").whereIn("id", ids).delete();
+      }),
+    );
+    totalDeleted += deleted;
+    if (deleted !== batch.length) {
+      console.warn(
+        `Batch ${batchNumber}: expected to delete ${batch.length} signup record(s), but deleted ${deleted}.`,
+      );
+    }
+
+    lastId = batch[batch.length - 1].id;
+    if (!hasMore) break;
+  }
+
+  if (batchNumber === 0) {
     console.info(`No signup records older than ${RETENTION_DAYS} days to clean up.`);
     return;
   }
 
-  await sendSummaryCsvChunks({
-    recipient,
-    subject: "Signup cleanup summary",
-    text: [
-      `These records are older than ${RETENTION_DAYS} days and will be deleted after all summary emails are sent.`,
-    ].join("\n"),
-    filename: "signup-cleanup-summary.csv",
-    headers: CLEANUP_HEADERS,
-    rows: getCsvRows(oldSignups),
-  });
-
-  let totalDeleted = 0;
-
-  for (let offset = 0; offset < oldSignups.length; offset += BATCH_SIZE) {
-    const ids = oldSignups.slice(offset, offset + BATCH_SIZE).map(({ id }) => id);
-    const deleted = await db.transaction(async (trx) => {
-      return trx("signups").whereIn("id", ids).delete();
-    });
-    totalDeleted += Number(deleted);
-  }
-
-  if (totalDeleted !== oldSignups.length) {
-    throw new Error(`Expected to delete ${oldSignups.length} signup record(s), but deleted ${totalDeleted}.`);
-  }
-  console.info(`Sent cleanup summary covering ${oldSignups.length} signup record(s).`);
-  console.info(`Deleted ${totalDeleted} signup record(s) older than ${RETENTION_DAYS} days.`);
+  console.info(
+    `Finished cleanup: emailed ${totalEmailed} and deleted ${totalDeleted} signup record(s) older than ${RETENTION_DAYS} days across ${batchNumber} batch(es).`,
+  );
 }
 
 deleteOldSignups()

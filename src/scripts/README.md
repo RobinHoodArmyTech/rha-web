@@ -12,7 +12,7 @@ npm run reports:signups
 
 By default, the job reports signups from the previous Monday through Sunday, using the `Asia/Kolkata` timezone. Each city’s CSV is emailed to the email address configured for that city. The attachment contains only full name, email, mobile number, and city; it excludes age and signup timestamp.
 
-The job also emails a CSV summary containing those same fields for all cities to `SUMMARY_EMAIL`. Summaries are split into numbered emails with CSV attachments of at most 500 records (and within the safe attachment size limit).
+The job also emails a summary for all cities to `SUMMARY_EMAIL`, including per-city delivery status (sent, skipped, and failed). When there are signups in the period, the CSV attachment contains those same fields and is split into numbered emails of at most 500 records (and within the safe attachment size limit). When there are 0 signups, a status email is sent without an empty CSV attachment. The summary is still sent even if one or more city reports fail (and the job still exits non-zero so failed cities can be retried).
 
 To report a specific inclusive date range, pass both dates in `YYYY-MM-DD` format:
 
@@ -34,9 +34,9 @@ Command:
 npm run cleanup:signups
 ```
 
-This permanently deletes signup records whose creation time is more than 90 days old. It deletes in batches of 500 to limit database load.
+This permanently deletes signup records whose creation time is more than 90 days old. It processes records in batches of 500 to limit database load and memory usage.
 
-Before deleting, the job emails the complete records to `SUMMARY_EMAIL`, including signup ID, contact details, age, city, and timestamps. Summaries are split into numbered emails with CSV attachments of at most 500 records (and within the safe attachment size limit). If the email cannot be sent, cleanup stops before deleting any records. If there are no records to delete, no summary email is sent.
+For each batch, before deleting those records, the job emails the complete records to `SUMMARY_EMAIL`, including signup ID, contact details, age, city, and UTC timestamps (further split if needed to stay within the safe attachment size limit). If a batch's email cannot be sent, cleanup stops before deleting that batch. If there are no records to delete, no summary email is sent.
 
 ## EC2 cron examples
 
