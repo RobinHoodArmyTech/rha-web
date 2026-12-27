@@ -4,9 +4,11 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "prebuild": "npm test",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test": "tsx --test \"src/**/*.test.ts\"",
     "db:migrate": "cross-env NODE_OPTIONS=\"--import tsx\" knex migrate:latest --knexfile knexfile.ts",
     "db:migrate:make": "cross-env NODE_OPTIONS=\"--import tsx\" knex migrate:make --knexfile knexfile.ts -x ts",
     "db:rollback": "cross-env NODE_OPTIONS=\"--import tsx\" knex migrate:rollback --knexfile knexfile.ts",
