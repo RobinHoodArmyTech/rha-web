@@ -34,29 +34,43 @@ function buildCleanEnv(
   return Object.assign(env, extraEnv) as NodeJS.ProcessEnv;
 }
 
+function readJsonOutput(run: (outFile: string) => void): Record<string, string | undefined> {
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "rha-env-out-"));
+  const outFile = path.join(outDir, "result.json");
+  try {
+    run(outFile);
+    return JSON.parse(fs.readFileSync(outFile, "utf8")) as Record<string, string | undefined>;
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+}
+
 /**
  * Runs a clean subprocess in `cwd` that imports `knexfile.ts` (the same path
  * used by standalone scripts and Knex CLI) and returns selected env vars.
+ * Output is written to a temp file so any stdout logging from `@next/env`
+ * cannot corrupt the parsed JSON.
  */
 function loadViaKnexfile(
   cwd: string,
   keys: string[],
   extraEnv: Record<string, string> = {},
 ): Record<string, string | undefined> {
-  const script = `
-    import ${JSON.stringify(KNEXFILE_PATH)};
-    const keys = ${JSON.stringify(keys)};
-    const out = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
-    process.stdout.write(JSON.stringify(out));
-  `;
+  return readJsonOutput((outFile) => {
+    const script = `
+      import fs from "node:fs";
+      import ${JSON.stringify(KNEXFILE_PATH)};
+      const keys = ${JSON.stringify(keys)};
+      const out = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+      fs.writeFileSync(${JSON.stringify(outFile)}, JSON.stringify(out), "utf8");
+    `;
 
-  const stdout = execFileSync(process.execPath, [TSX_CLI, "-e", script], {
-    cwd,
-    env: buildCleanEnv(keys, extraEnv),
-    encoding: "utf8",
+    execFileSync(process.execPath, [TSX_CLI, "-e", script], {
+      cwd,
+      env: buildCleanEnv(keys, extraEnv),
+      stdio: "pipe",
+    });
   });
-
-  return JSON.parse(stdout) as Record<string, string | undefined>;
 }
 
 /**
@@ -69,21 +83,22 @@ function loadViaNextEnv(
   extraEnv: Record<string, string> = {},
 ): Record<string, string | undefined> {
   const isDev = extraEnv.NODE_ENV !== "production";
-  const script = `
-    const { loadEnvConfig } = require(${JSON.stringify(require.resolve("@next/env"))});
-    loadEnvConfig(process.cwd(), ${JSON.stringify(isDev)}, { info() {}, error() {} }, true);
-    const keys = ${JSON.stringify(keys)};
-    const out = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
-    process.stdout.write(JSON.stringify(out));
-  `;
+  return readJsonOutput((outFile) => {
+    const script = `
+      const fs = require("node:fs");
+      const { loadEnvConfig } = require(${JSON.stringify(require.resolve("@next/env"))});
+      loadEnvConfig(process.cwd(), ${JSON.stringify(isDev)}, { info() {}, error() {} }, true);
+      const keys = ${JSON.stringify(keys)};
+      const out = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+      fs.writeFileSync(${JSON.stringify(outFile)}, JSON.stringify(out), "utf8");
+    `;
 
-  const stdout = execFileSync(process.execPath, ["-e", script], {
-    cwd,
-    env: buildCleanEnv(keys, extraEnv),
-    encoding: "utf8",
+    execFileSync(process.execPath, ["-e", script], {
+      cwd,
+      env: buildCleanEnv(keys, extraEnv),
+      stdio: "pipe",
+    });
   });
-
-  return JSON.parse(stdout) as Record<string, string | undefined>;
 }
 
 describe("env loading parity between scripts/knexfile and Next.js", () => {
