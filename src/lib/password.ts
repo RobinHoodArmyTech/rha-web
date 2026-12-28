@@ -25,3 +25,27 @@ export async function verifyPassword(password: string, stored: string): Promise<
   });
   return timingSafeEqual(hashBuffer, derivedKey);
 }
+
+/**
+ * Unambiguous alphabet for admin-generated passwords — omits look-alikes
+ * (0/O, 1/l/I) since these are read off a screen and shared by hand.
+ */
+const GENERATED_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+export const GENERATED_PASSWORD_LENGTH = 14;
+
+/**
+ * Cryptographically random password for admin-created users / resets.
+ * Uses rejection sampling so every character is uniformly distributed.
+ */
+export function generatePassword(length = GENERATED_PASSWORD_LENGTH): string {
+  const n = GENERATED_ALPHABET.length;
+  const limit = 256 - (256 % n); // reject bytes that would bias the modulo
+  let out = "";
+  while (out.length < length) {
+    for (const byte of randomBytes(length * 2)) {
+      if (byte < limit) out += GENERATED_ALPHABET[byte % n];
+      if (out.length === length) break;
+    }
+  }
+  return out;
+}

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Shield, LayoutDashboard, Building2, UserCog, UserPlus, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { Shield, LayoutDashboard, Building2, UserCog, UserPlus, ShieldUser, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Role, ADMIN_ROLES } from "@/core/config/constants";
 import { useAdminSession } from "./AdminSessionProvider";
@@ -15,6 +15,7 @@ const navItems: NavItem[] = [
   { label: "Dashboard", href: "/sites/admin", icon: LayoutDashboard },
   { label: "Cities", href: "/sites/admin/cities", icon: Building2, roles: ADMIN_ROLES },
   { label: "Representatives", href: "/sites/admin/representatives", icon: UserCog, roles: ADMIN_ROLES },
+  { label: "Users", href: "/sites/admin/users", icon: ShieldUser, roles: ADMIN_ROLES },
   // Visible to every role — the API scopes non-admins to their own city.
   { label: "Signups", href: "/sites/admin/signups", icon: UserPlus },
 ];
