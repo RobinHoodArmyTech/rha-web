@@ -1,7 +1,7 @@
 import { withApiRole } from "@/middleware/apiMiddlewares";
-import { ADMIN_ROLES, Role } from "@/core/config/constants";
+import { ADMIN_ROLES } from "@/core/config/constants";
 import { ApiResponse, ApiError } from "@/core/apiResponse";
-import { UpdateUserSchema, normalizeCityForRole, roleRequiresCity } from "@/core/validators/userValidation";
+import { UpdateUserSchema, canDeleteUser, resolveUserUpdate } from "@/core/validators/userValidation";
 import {
   deleteAdminUser,
   getAdminUserById,
@@ -25,19 +25,9 @@ export const PATCH = withApiRole(...ADMIN_ROLES)(async (request, context) => {
   const body = await request.json().catch(() => ({}));
   const data = UpdateUserSchema.parse(body);
 
-  const isSelf = userId === request.session.userId;
-  if (isSelf && data.roleName && data.roleName !== existing.roleName) {
-    throw new ApiError(400, "You can't change your own role");
-  }
-
-  // Validate the role/city rule against the merged (post-update) state.
-  const finalRole = (data.roleName ?? existing.roleName) as Role | null;
-  if (!finalRole) throw new ApiError(400, "Role is required");
-  const requestedCity = data.cityId !== undefined ? data.cityId : existing.cityId;
-  if (roleRequiresCity(finalRole) && requestedCity == null) {
-    throw new ApiError(400, "City is required for this role");
-  }
-  const cityId = normalizeCityForRole(finalRole, requestedCity);
+  const rule = resolveUserUpdate({ actorId: request.session.userId, existing, data });
+  if (!rule.ok) throw new ApiError(400, rule.message);
+  const { cityId } = rule.value;
 
   if (data.email && data.email !== existing.email.toLowerCase()) {
     const clash = await getUserByEmail(data.email);
@@ -62,9 +52,8 @@ export const PATCH = withApiRole(...ADMIN_ROLES)(async (request, context) => {
 /** DELETE /api/v1/admin/user/:id — permanently delete a user. Admins can't delete themselves. */
 export const DELETE = withApiRole(...ADMIN_ROLES)(async (request, context) => {
   const userId = await parseUserId(context);
-  if (userId === request.session.userId) {
-    throw new ApiError(400, "You can't delete your own account");
-  }
+  const rule = canDeleteUser(request.session.userId, userId);
+  if (!rule.ok) throw new ApiError(400, rule.message);
   const deleted = await deleteAdminUser(userId);
   if (!deleted) throw new ApiError(404, "User not found");
   return ApiResponse.success({ message: "User deleted" });

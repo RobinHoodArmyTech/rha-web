@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { CreateUserSchema, UpdateUserSchema, normalizeCityForRole } from "../userValidation";
+import {
+  CreateUserSchema,
+  UpdateUserSchema,
+  canDeleteUser,
+  normalizeCityForRole,
+  resolveUserUpdate,
+} from "../userValidation";
 import { Role } from "../../config/constants";
 
 describe("CreateUserSchema", () => {
@@ -44,5 +50,45 @@ describe("normalizeCityForRole", () => {
   it("keeps city for scoped roles and nulls it for admins", () => {
     assert.equal(normalizeCityForRole(Role.CityRep, 7), 7);
     assert.equal(normalizeCityForRole(Role.Founder, 7), null);
+  });
+});
+
+describe("resolveUserUpdate", () => {
+  const rep = { id: 7, roleName: Role.CityRep as string, cityId: 3 };
+  const admin = { id: 1, roleName: Role.SysAdmin as string, cityId: null };
+
+  it("blocks admins from changing their own role", () => {
+    const res = resolveUserUpdate({ actorId: 1, existing: admin, data: { roleName: Role.Founder } });
+    assert.deepEqual(res, { ok: false, message: "You can't change your own role" });
+  });
+
+  it("allows self edits that keep the same role", () => {
+    const res = resolveUserUpdate({ actorId: 1, existing: admin, data: { roleName: Role.SysAdmin, fullName: "X" } });
+    assert.deepEqual(res, { ok: true, value: { cityId: null } });
+  });
+
+  it("validates the city against the merged role", () => {
+    // Promoting an admin to a scoped role without a city fails…
+    assert.equal(resolveUserUpdate({ actorId: 9, existing: admin, data: { roleName: Role.Librarian } }).ok, false);
+    // …clearing the city of a scoped user fails…
+    assert.equal(resolveUserUpdate({ actorId: 9, existing: rep, data: { cityId: null } }).ok, false);
+    // …untouched city is kept, and promoting to admin clears it.
+    assert.deepEqual(resolveUserUpdate({ actorId: 9, existing: rep, data: {} }), { ok: true, value: { cityId: 3 } });
+    assert.deepEqual(resolveUserUpdate({ actorId: 9, existing: rep, data: { roleName: Role.Founder } }), {
+      ok: true,
+      value: { cityId: null },
+    });
+  });
+
+  it("requires a role when the user has none", () => {
+    const res = resolveUserUpdate({ actorId: 9, existing: { id: 5, roleName: null, cityId: null }, data: {} });
+    assert.deepEqual(res, { ok: false, message: "Role is required" });
+  });
+});
+
+describe("canDeleteUser", () => {
+  it("blocks self-deletion only", () => {
+    assert.equal(canDeleteUser(1, 1).ok, false);
+    assert.equal(canDeleteUser(1, 2).ok, true);
   });
 });
