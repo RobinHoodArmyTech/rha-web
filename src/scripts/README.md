@@ -34,6 +34,20 @@ npm run cleanup:signups
 
 This permanently deletes signup records whose creation time is more than 90 days old. It deletes in batches of 500 to limit database load.
 
+## One-time City Rep import
+
+Command:
+
+```bash
+npm run users:import-city-reps                     # dry run (default) — prints the plan
+npm run users:import-city-reps -- --commit         # create the users
+npm run users:import-city-reps -- --commit --send-invites --limit=300
+```
+
+Creates a City Rep user (named `RHA <city>`) for every city's `cityEmail`, linked to that city, with a random password nobody knows. `--send-invites` emails each City Rep who hasn't been invited (or whose invite expired) a 7-day link to set their own password. Without `--commit` nothing is written or sent.
+
+It is safe to re-run: emails that already have a user are skipped, and invites go only to those still waiting. Blank or malformed city emails, and emails shared by several cities, are listed and skipped so they can be fixed and picked up by a re-run. Use `--limit` to stay under the SMTP provider's daily cap (Gmail allows about 500/day, Workspace about 2,000/day) and send the rest on a later run. Invite links point at `ADMIN_APP_URL`, or `https://<NEXT_PUBLIC_ADMIN_DOMAIN>` in production. Run with `NODE_ENV=production` and the SMTP settings below; apply migrations first (`npm run db:migrate`).
+
 ## EC2 cron examples
 
 For an EC2 host configured to UTC, the following entries run the report every Monday at 9:00 AM IST and cleanup daily at 4:00 AM IST. Replace paths as needed; ensure the application user can write to the lock files and log files.

@@ -16,7 +16,8 @@
     "db:seed": "cross-env NODE_OPTIONS=\"--import tsx\" knex seed:run --knexfile knexfile.ts",
     "db:seed:one": "cross-env NODE_OPTIONS=\"--import tsx\" knex seed:run --knexfile knexfile.ts --specific",
     "reports:signups": "tsx src/scripts/sendSignupReports.ts",
-    "cleanup:signups": "tsx src/scripts/deleteOldSignups.ts"
+    "cleanup:signups": "tsx src/scripts/deleteOldSignups.ts",
+    "users:import-city-reps": "tsx src/scripts/importCityRepUsers.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1079.0",
