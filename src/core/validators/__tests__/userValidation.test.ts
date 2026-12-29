@@ -4,7 +4,6 @@ import {
   CreateUserSchema,
   UpdateUserSchema,
   canDeleteUser,
-  normalizeCityForRole,
   resolveUserUpdate,
 } from "../userValidation";
 import { Role } from "../../config/constants";
@@ -12,12 +11,10 @@ import { Role } from "../../config/constants";
 describe("CreateUserSchema", () => {
   const base = { fullName: "  Priya Sharma ", email: " Priya@Example.COM " };
 
-  it("requires a city for non-admin roles", () => {
-    for (const roleName of [Role.Librarian, Role.GrowthRep, Role.CityRep]) {
-      const res = CreateUserSchema.safeParse({ ...base, roleName });
-      assert.equal(res.success, false, roleName);
-      assert.ok(res.error?.issues.some((i) => i.path[0] === "cityId"));
-    }
+  it("requires a city for City Reps", () => {
+    const res = CreateUserSchema.safeParse({ ...base, roleName: Role.CityRep });
+    assert.equal(res.success, false);
+    assert.ok(res.error?.issues.some((i) => i.path[0] === "cityId"));
   });
 
   it("accepts a non-admin with a city and normalises name/email", () => {
@@ -25,10 +22,10 @@ describe("CreateUserSchema", () => {
     assert.deepEqual(res, { fullName: "Priya Sharma", email: "priya@example.com", roleName: Role.CityRep, cityId: 3 });
   });
 
-  it("drops the city for admin roles", () => {
-    for (const roleName of [Role.SysAdmin, Role.Founder]) {
-      assert.equal(CreateUserSchema.parse({ ...base, roleName, cityId: 3 }).cityId, null);
-      assert.equal(CreateUserSchema.parse({ ...base, roleName }).cityId, null);
+  it("makes the city optional for every other role, keeping it when given", () => {
+    for (const roleName of [Role.SysAdmin, Role.Founder, Role.GrowthRep, Role.Librarian]) {
+      assert.equal(CreateUserSchema.parse({ ...base, roleName }).cityId, null, roleName);
+      assert.equal(CreateUserSchema.parse({ ...base, roleName, cityId: 3 }).cityId, 3, roleName);
     }
   });
 
@@ -43,13 +40,6 @@ describe("UpdateUserSchema", () => {
   it("allows partial updates and explicit null city", () => {
     assert.deepEqual(UpdateUserSchema.parse({ cityId: null }), { cityId: null });
     assert.deepEqual(UpdateUserSchema.parse({}), {});
-  });
-});
-
-describe("normalizeCityForRole", () => {
-  it("keeps city for scoped roles and nulls it for admins", () => {
-    assert.equal(normalizeCityForRole(Role.CityRep, 7), 7);
-    assert.equal(normalizeCityForRole(Role.Founder, 7), null);
   });
 });
 
@@ -68,15 +58,18 @@ describe("resolveUserUpdate", () => {
   });
 
   it("validates the city against the merged role", () => {
-    // Promoting an admin to a scoped role without a city fails…
-    assert.equal(resolveUserUpdate({ actorId: 9, existing: admin, data: { roleName: Role.Librarian } }).ok, false);
-    // …clearing the city of a scoped user fails…
+    // Making someone a City Rep without a city fails…
+    assert.equal(resolveUserUpdate({ actorId: 9, existing: admin, data: { roleName: Role.CityRep } }).ok, false);
+    // …clearing a City Rep's city fails…
     assert.equal(resolveUserUpdate({ actorId: 9, existing: rep, data: { cityId: null } }).ok, false);
-    // …untouched city is kept, and promoting to admin clears it.
-    assert.deepEqual(resolveUserUpdate({ actorId: 9, existing: rep, data: {} }), { ok: true, value: { cityId: 3 } });
-    assert.deepEqual(resolveUserUpdate({ actorId: 9, existing: rep, data: { roleName: Role.Founder } }), {
+    // …other roles may go without a city, and an untouched city is kept.
+    assert.deepEqual(resolveUserUpdate({ actorId: 9, existing: admin, data: { roleName: Role.GrowthRep } }), {
       ok: true,
       value: { cityId: null },
+    });
+    assert.deepEqual(resolveUserUpdate({ actorId: 9, existing: rep, data: { roleName: Role.Founder } }), {
+      ok: true,
+      value: { cityId: 3 },
     });
   });
 

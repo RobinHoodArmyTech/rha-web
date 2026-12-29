@@ -67,8 +67,8 @@ describe("Admin user management API (DB integration)", { skip: skipUnlessDb }, (
       assert.ok(await verifyPassword(password, stored.password));
     });
 
-    it("normalises email, drops city for admin roles, and rejects duplicates with 409", async () => {
-      const res = await createUser({ fullName: "Adm", email: `  ${email("ADM").toUpperCase()} `, roleName: Role.Founder, cityId });
+    it("normalises email, allows admin roles without a city, and rejects duplicates with 409", async () => {
+      const res = await createUser({ fullName: "Adm", email: `  ${email("ADM").toUpperCase()} `, roleName: Role.Founder });
       const { user } = (await readJson<{ data: Created }>(res)).data;
       assert.equal(user.email, email("adm").toLowerCase());
       assert.equal(user.cityId, null);
@@ -76,9 +76,11 @@ describe("Admin user management API (DB integration)", { skip: skipUnlessDb }, (
       assert.equal(dup.status, 409);
     });
 
-    it("requires a city for city-scoped roles", async () => {
-      const res = await createUser({ fullName: "NoCity", email: email("nocity"), roleName: Role.Librarian });
-      assert.equal(res.status, 400);
+    it("requires a city for City Reps only", async () => {
+      const rep = await createUser({ fullName: "NoCity", email: email("nocity"), roleName: Role.CityRep });
+      assert.equal(rep.status, 400);
+      const growth = await createUser({ fullName: "Growth", email: email("growth"), roleName: Role.GrowthRep });
+      assert.equal(growth.status, 200);
     });
 
     it("lists users without exposing password hashes", async () => {
@@ -90,14 +92,14 @@ describe("Admin user management API (DB integration)", { skip: skipUnlessDb }, (
   });
 
   describe("edit", () => {
-    it("updates name and role, clearing city when promoted to admin", async () => {
+    it("updates name and role, keeping the city", async () => {
       const { user } = await createRep("promote");
       const res = await patch(
         await apiRequest(`/api/v1/admin/user/${user.id}`, { method: "PATCH", body: { fullName: "Promoted", roleName: Role.Founder }, session: admin }),
         ctx(user.id),
       );
       const { data } = await readJson<{ data: { fullName: string; roleName: string; cityId: number | null } }>(res);
-      assert.deepEqual([data.fullName, data.roleName, data.cityId], ["Promoted", Role.Founder, null]);
+      assert.deepEqual([data.fullName, data.roleName, data.cityId], ["Promoted", Role.Founder, cityId]);
     });
 
     it("rejects changing your own role, an email clash, and an unknown user", async () => {

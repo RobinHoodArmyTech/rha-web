@@ -112,7 +112,7 @@ export default function UsersPage() {
   }, [rows, search, roleFilter]);
 
   const isEditingSelf = editing?.id === currentUserId;
-  const showCityField = formData.roleName !== "" && roleRequiresCity(formData.roleName);
+  const cityRequired = formData.roleName !== "" && roleRequiresCity(formData.roleName);
 
   const openAddModal = () => {
     setFormData(emptyForm);
@@ -157,7 +157,7 @@ export default function UsersPage() {
     if (!formData.email.trim()) errs.email = "Email is required";
     else if (!/^\S+@\S+\.\S+$/.test(formData.email.trim())) errs.email = "Invalid email";
     if (!formData.roleName) errs.roleName = "Role is required";
-    if (showCityField && !formData.cityId) errs.cityId = "City is required for this role";
+    if (cityRequired && !formData.cityId) errs.cityId = "City is required for this role";
     return Object.fromEntries(Object.entries(errs).filter(([, v]) => v));
   }
   const visibleError = (key: string) => (submitted || touched[key] ? formValidation()[key] : undefined);
@@ -178,7 +178,7 @@ export default function UsersPage() {
         fullName: formData.fullName.trim(),
         email: formData.email.trim(),
         roleName: formData.roleName,
-        cityId: showCityField ? Number(formData.cityId) : null,
+        cityId: formData.cityId ? Number(formData.cityId) : null,
       };
 
       if (editing) {
@@ -274,7 +274,7 @@ export default function UsersPage() {
     {
       key: "city",
       header: "City",
-      render: (u) => (u.roleName && ADMIN_ROLES.includes(u.roleName) ? "All cities" : (u.cityName ?? "—")),
+      render: (u) => u.cityName ?? (u.roleName && ADMIN_ROLES.includes(u.roleName) ? "All cities" : "—"),
     },
     { key: "lastLoginAt", header: "Last Login", render: (u) => formatDateTime(u.lastLoginAt) },
     {
@@ -514,17 +514,19 @@ export default function UsersPage() {
                       {visibleError("roleName") && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{visibleError("roleName")}</p>}
                     </div>
 
-                    {showCityField && (
+                    {formData.roleName !== "" && (
                       <div>
-                        <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">City <span className="text-rose-500">*</span></label>
+                        <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          City {cityRequired ? <span className="text-rose-500">*</span> : <span className="font-normal text-slate-400">(optional)</span>}
+                        </label>
                         <select
                           value={formData.cityId}
                           onChange={(e) => setFormData((p) => ({ ...p, cityId: e.target.value }))}
                           onBlur={() => touch("cityId")}
                           className={`${inputBase} ${inputBorder(Boolean(visibleError("cityId")))} cursor-pointer`}
                         >
-                          <option value="" disabled>
-                            Select a city
+                          <option value="" disabled={cityRequired}>
+                            {cityRequired ? "Select a city" : "No city"}
                           </option>
                           {cities.map((c) => (
                             <option key={c.id} value={c.id}>
@@ -532,7 +534,7 @@ export default function UsersPage() {
                             </option>
                           ))}
                         </select>
-                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">This user will only see data for this city.</p>
+                        {cityRequired && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">This user will only see data for this city.</p>}
                         {visibleError("cityId") && <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">{visibleError("cityId")}</p>}
                       </div>
                     )}
