@@ -7,6 +7,7 @@ import { useAdminSession } from "@/components/admin/AdminSessionProvider";
 import { api } from "@/lib/http";
 import DataTable, { type Column } from "@/components/ui/DataTable";
 import { ADMIN_ROLES, Role } from "@/core/config/constants";
+import { roleRequiresCity } from "@/core/validators/userValidation";
 
 type AdminUser = {
   id: number;
@@ -29,7 +30,6 @@ const CITY_PATH = "/admin/city";
 
 const ALL_ROLES = Object.values(Role);
 const roleLabel = (r: Role | null) => (r ? r.replace(/_/g, " ") : "No role");
-const roleRequiresCity = (r: Role | "") => r !== "" && !ADMIN_ROLES.includes(r);
 
 const inputBase =
   "w-full rounded-xl border bg-slate-50 px-4 py-2.5 text-sm text-slate-900 placeholder-slate-400 transition-all focus:outline-none focus:ring-2 focus:ring-[#22c55e] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-green-950/30 dark:text-white";
@@ -112,7 +112,7 @@ export default function UsersPage() {
   }, [rows, search, roleFilter]);
 
   const isEditingSelf = editing?.id === currentUserId;
-  const showCityField = roleRequiresCity(formData.roleName);
+  const showCityField = formData.roleName !== "" && roleRequiresCity(formData.roleName);
 
   const openAddModal = () => {
     setFormData(emptyForm);
