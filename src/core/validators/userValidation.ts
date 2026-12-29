@@ -49,9 +49,11 @@ export type RuleResult<T> = { ok: true; value: T } | { ok: false; message: strin
 
 /**
  * Validates an edit against the merged (post-update) state and returns the
- * cityId to persist. Rules:
+ * cityId to persist, plus whether the user's sessions must end. Rules:
  *   • an admin can't change their own role (prevents self lock-out);
- *   • a City Rep must end up with a city.
+ *   • a City Rep must end up with a city;
+ *   • changing role, city or email ends the user's sessions, since those are
+ *     carried in the login token (an admin editing themselves is exempt).
  */
 export function resolveUserUpdate({
   actorId,
@@ -59,9 +61,9 @@ export function resolveUserUpdate({
   data,
 }: {
   actorId: number;
-  existing: { id: number; roleName: string | null; cityId: number | null };
+  existing: { id: number; roleName: string | null; cityId: number | null; email?: string };
   data: UpdateUserInput;
-}): RuleResult<{ cityId: number | null }> {
+}): RuleResult<{ cityId: number | null; endSessions: boolean }> {
   if (existing.id === actorId && data.roleName && data.roleName !== existing.roleName) {
     return { ok: false, message: "You can't change your own role" };
   }
@@ -72,7 +74,14 @@ export function resolveUserUpdate({
   if (roleRequiresCity(finalRole) && finalCity == null) {
     return { ok: false, message: CITY_REQUIRED_MESSAGE };
   }
-  return { ok: true, value: { cityId: finalCity ?? null } };
+  const cityId = finalCity ?? null;
+  const changed = (a: unknown, b: unknown) => a !== undefined && a !== b;
+  const endSessions =
+    existing.id !== actorId &&
+    (changed(data.roleName, existing.roleName) ||
+      changed(data.cityId, existing.cityId) ||
+      changed(data.email, existing.email?.toLowerCase()));
+  return { ok: true, value: { cityId, endSessions } };
 }
 
 /** An admin can't delete their own account. */

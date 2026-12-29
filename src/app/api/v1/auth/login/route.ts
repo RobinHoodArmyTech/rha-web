@@ -40,6 +40,7 @@ export const POST = withApiHandler(async (request) => {
     email: user.email,
     cityId: user.cityId,
     cityName,
+    sessionVersion: user.sessionVersion,
   });
 
   const response = ApiResponse.success({ message: "Successfully logged in" });

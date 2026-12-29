@@ -54,7 +54,7 @@ describe("resolveUserUpdate", () => {
 
   it("allows self edits that keep the same role", () => {
     const res = resolveUserUpdate({ actorId: 1, existing: admin, data: { roleName: Role.SysAdmin, fullName: "X" } });
-    assert.deepEqual(res, { ok: true, value: { cityId: null } });
+    assert.deepEqual(res, { ok: true, value: { cityId: null, endSessions: false } });
   });
 
   it("validates the city against the merged role", () => {
@@ -65,12 +65,29 @@ describe("resolveUserUpdate", () => {
     // …other roles may go without a city, and an untouched city is kept.
     assert.deepEqual(resolveUserUpdate({ actorId: 9, existing: admin, data: { roleName: Role.GrowthRep } }), {
       ok: true,
-      value: { cityId: null },
+      value: { cityId: null, endSessions: true },
     });
     assert.deepEqual(resolveUserUpdate({ actorId: 9, existing: rep, data: { roleName: Role.Founder } }), {
       ok: true,
-      value: { cityId: 3 },
+      value: { cityId: 3, endSessions: true },
     });
+  });
+
+  it("ends sessions when someone else changes role, city or email", () => {
+    const r = { ...rep, email: "rep@x.com" };
+    const ends = (data: Parameters<typeof resolveUserUpdate>[0]["data"], actorId = 9) => {
+      const res = resolveUserUpdate({ actorId, existing: r, data });
+      assert.ok(res.ok);
+      return res.value.endSessions;
+    };
+    assert.equal(ends({ cityId: 4 }), true);
+    assert.equal(ends({ email: "new@x.com" }), true);
+    assert.equal(ends({ roleName: Role.Librarian }), true);
+    // Unchanged values (including a re-cased email) and name-only edits keep sessions.
+    assert.equal(ends({ email: "rep@x.com", cityId: 3, roleName: Role.CityRep }), false);
+    assert.equal(ends({ fullName: "New Name" }), false);
+    // Editing yourself never signs you out.
+    assert.equal(ends({ email: "new@x.com" }, 7), false);
   });
 
   it("requires a role when the user has none", () => {

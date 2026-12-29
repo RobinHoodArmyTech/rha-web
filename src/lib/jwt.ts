@@ -12,11 +12,17 @@ const JwtPayloadSchema = z.object({
   email: z.email(),
   cityId: z.number().int().positive().nullable(),
   cityName: z.string().nullable(),
+  /**
+   * users.sessionVersion at sign-in. Bumped server-side to end every session
+   * for that user (password reset, role/city change). Tokens issued before
+   * this claim existed default to 0, so deploying it signs no one out.
+   */
+  sessionVersion: z.number().int().nonnegative().default(0),
 });
 
 export type JwtPayload = z.infer<typeof JwtPayloadSchema>;
 
-export async function signToken(payload: JwtPayload): Promise<string> {
+export async function signToken(payload: z.input<typeof JwtPayloadSchema>): Promise<string> {
   return new SignJWT({
     userId: payload.userId,
     roleId: payload.roleId,
@@ -24,6 +30,7 @@ export async function signToken(payload: JwtPayload): Promise<string> {
     email: payload.email,
     cityId: payload.cityId,
     cityName: payload.cityName,
+    sessionVersion: payload.sessionVersion ?? 0,
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()

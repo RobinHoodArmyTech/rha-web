@@ -14,8 +14,8 @@ import { isDuplicateEntryError, parseUserId } from "../utils";
  * PATCH /api/v1/admin/user/:id — edit name, email, role and city.
  *
  * Admins can't change their own role (prevents locking themselves out).
- * Role/city changes take effect for the edited user on their next login,
- * since role and city are carried in the session token.
+ * Changing someone's role, city or email signs them out everywhere, since
+ * those are carried in the session token; they pick up the change on next login.
  */
 export const PATCH = withApiRole(...ADMIN_ROLES)(async (request, context) => {
   const userId = await parseUserId(context);
@@ -27,7 +27,7 @@ export const PATCH = withApiRole(...ADMIN_ROLES)(async (request, context) => {
 
   const rule = resolveUserUpdate({ actorId: request.session.userId, existing, data });
   if (!rule.ok) throw new ApiError(400, rule.message);
-  const { cityId } = rule.value;
+  const { cityId, endSessions } = rule.value;
 
   if (data.email && data.email !== existing.email.toLowerCase()) {
     const clash = await getUserByEmail(data.email);
@@ -35,12 +35,11 @@ export const PATCH = withApiRole(...ADMIN_ROLES)(async (request, context) => {
   }
 
   try {
-    const updated = await updateAdminUser(userId, {
-      fullName: data.fullName,
-      email: data.email,
-      roleName: data.roleName,
-      cityId,
-    });
+    const updated = await updateAdminUser(
+      userId,
+      { fullName: data.fullName, email: data.email, roleName: data.roleName, cityId },
+      { endSessions },
+    );
     if (!updated) throw new ApiError(404, "User not found");
     return ApiResponse.success({ data: updated, message: "User updated" });
   } catch (err) {

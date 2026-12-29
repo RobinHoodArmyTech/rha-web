@@ -15,6 +15,7 @@ import { ApiError } from "@/core/apiResponse";
 import { AUTH_COOKIE, ROBIN_AUTH_COOKIE, Role } from "@/core/config/constants";
 import { verifyToken, type JwtPayload } from "@/lib/jwt";
 import { verifyRobinToken, type RobinJwtPayload } from "@/lib/robinAuth";
+import { isSessionActive } from "@/core/services/backend/user/userService";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -83,6 +84,12 @@ export function withApiAuth(handler: AuthenticatedHandler) {
       session = await verifyToken(token);
     } catch {
       throw new ApiError(401, "Invalid or expired token");
+    }
+
+    // One primary-key lookup: ends sessions of deleted users and of users whose
+    // password/role/city was changed since they signed in.
+    if (!(await isSessionActive(session))) {
+      throw new ApiError(401, "Your session has ended. Please sign in again.");
     }
 
     (request as AuthenticatedRequest).session = session;

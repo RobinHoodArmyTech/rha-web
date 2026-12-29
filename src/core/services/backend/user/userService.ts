@@ -1,3 +1,4 @@
+import type { Knex } from "knex";
 import { db } from "@/core/db";
 
 export interface UserRow {
@@ -6,6 +7,7 @@ export interface UserRow {
   email: string;
   password: string;
   cityId: number | null;
+  sessionVersion: number;
   lastLoginAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -26,8 +28,11 @@ export async function getUserById(id: number): Promise<UserRow | undefined> {
   return db("users").where({ id }).first();
 }
 
-export async function updateUserPassword(id: number, password: string): Promise<void> {
-  await db("users").where({ id }).update({ password, updatedAt: db.fn.now() });
+/** Changing the password also ends every existing session for the user. */
+export async function updateUserPassword(id: number, password: string, trx: Knex = db): Promise<void> {
+  await trx("users")
+    .where({ id })
+    .update({ password, sessionVersion: db.raw("sessionVersion + 1"), updatedAt: db.fn.now() });
 }
 
 export interface UserRoleWithName extends UserRoleRow {
@@ -40,6 +45,17 @@ export async function getUserRoleByUserId(userId: number): Promise<UserRoleWithN
     .where({ userId })
     .select("user_roles.*", "roles.roleName")
     .first();
+}
+
+/** Current session version, or undefined if the user no longer exists. */
+export async function getSessionVersion(userId: number): Promise<number | undefined> {
+  const row = await db("users").where({ id: userId }).first("sessionVersion");
+  return row?.sessionVersion;
+}
+
+/** True if a token's session is still valid: the user exists and nothing has revoked it since sign-in. */
+export async function isSessionActive(session: { userId: number; sessionVersion: number }): Promise<boolean> {
+  return (await getSessionVersion(session.userId)) === session.sessionVersion;
 }
 
 export async function updateLastLogin(userId: number): Promise<void> {
@@ -59,6 +75,10 @@ export interface AdminUserListItem {
   roleName: string | null;
   lastLoginAt: Date | null;
   createdAt: Date;
+  /** Sign-in lifecycle fields — see userAccessStatus(). */
+  passwordSetAt: Date | null;
+  pendingLinkExpiresAt: Date | null;
+  lastLinkSentAt: Date | null;
 }
 
 function adminUserQuery() {
@@ -75,6 +95,11 @@ function adminUserQuery() {
       "roles.roleName",
       "users.lastLoginAt",
       "users.createdAt",
+      db.raw("(SELECT MAX(pt.usedAt) FROM password_tokens pt WHERE pt.userId = users.id) AS passwordSetAt"),
+      db.raw(
+        "(SELECT MAX(pt.expiresAt) FROM password_tokens pt WHERE pt.userId = users.id AND pt.usedAt IS NULL AND pt.expiresAt > NOW()) AS pendingLinkExpiresAt",
+      ),
+      db.raw("(SELECT MAX(pt.createdAt) FROM password_tokens pt WHERE pt.userId = users.id) AS lastLinkSentAt"),
     );
 }
 
@@ -116,11 +141,18 @@ export async function createAdminUser(data: {
 export async function updateAdminUser(
   id: number,
   data: { fullName?: string; email?: string; cityId?: number | null; roleName?: string },
+  { endSessions = false }: { endSessions?: boolean } = {},
 ): Promise<AdminUserListItem | undefined> {
   const { roleName, ...userFields } = data;
   const roleId = roleName ? await getRoleIdByName(roleName) : undefined;
   await db.transaction(async (trx) => {
-    await trx("users").where({ id }).update({ ...userFields, updatedAt: trx.fn.now() });
+    await trx("users")
+      .where({ id })
+      .update({
+        ...userFields,
+        ...(endSessions && { sessionVersion: trx.raw("sessionVersion + 1") }),
+        updatedAt: trx.fn.now(),
+      });
     if (roleId !== undefined) {
       // One role per user — replace whatever is there.
       await trx("user_roles").where({ userId: id }).delete();
