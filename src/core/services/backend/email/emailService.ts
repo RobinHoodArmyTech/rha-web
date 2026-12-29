@@ -8,7 +8,22 @@ interface SendEmailOptions {
   html: string;
 }
 
+/**
+ * Non-production hook: EMAIL_TRANSPORT=memory captures emails here (tests);
+ * EMAIL_TRANSPORT=log prints them (local dev without SMTP). Unset = SMTP.
+ */
+export const memoryOutbox: SendEmailOptions[] = [];
+
 export async function sendEmail({ to, subject, html }: SendEmailOptions) {
+  const transport = process.env.NODE_ENV === "production" ? undefined : process.env.EMAIL_TRANSPORT;
+  if (transport === "memory") {
+    memoryOutbox.push({ to, subject, html });
+    return;
+  }
+  if (transport === "log") {
+    console.info(`[email] to=${to} subject="${subject}"\n${html}`);
+    return;
+  }
   return getSMTPTransport().sendMail({
     from: getEmailFromAddress(),
     to,

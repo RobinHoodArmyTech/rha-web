@@ -13,3 +13,11 @@ export const changePasswordSchema = z.object({
 });
 
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+
+/** Setting a password from an emailed invite/reset link. */
+export const setPasswordSchema = z.object({
+  token: z.string().min(20, "Invalid link").max(200, "Invalid link"),
+  password: z.string().min(8, "Password must be at least 8 characters").max(128, "Password is too long"),
+});
+
+export type SetPasswordInput = z.infer<typeof setPasswordSchema>;

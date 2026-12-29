@@ -15,13 +15,15 @@ const CHECKIN_PROTECTED_PATHS = ["/sites/checkin/dashboard", "/sites/checkin/pro
 
 const ADMIN_PREFIX = "/sites/admin";
 const ADMIN_LOGIN = "/sites/admin/login";
+/** Admin pages reachable without signing in. */
+const ADMIN_PUBLIC_PATHS = [ADMIN_LOGIN, "/sites/admin/set-password"];
 
 export function authGuard(request: NextRequest): NextResponse | null {
   const { pathname } = request.nextUrl;
   const isAuthenticated = Boolean(request.cookies.get(AUTH_COOKIE));
 
-  // Admin panel — everything except the login page requires authentication
-  if (pathname.startsWith(ADMIN_PREFIX) && !pathname.startsWith(ADMIN_LOGIN)) {
+  // Admin panel — everything except the public pages requires authentication
+  if (pathname.startsWith(ADMIN_PREFIX) && !ADMIN_PUBLIC_PATHS.some((path) => pathname.startsWith(path))) {
     if (isAuthenticated) return null;
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = ADMIN_LOGIN;
