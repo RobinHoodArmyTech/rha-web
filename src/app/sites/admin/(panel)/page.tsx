@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Building2, Users } from "lucide-react";
+import { Building2, UserCog, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Role, ADMIN_ROLES } from "@/core/config/constants";
 import { getSession } from "@/lib/session";
@@ -12,6 +12,14 @@ const cards = [
     title: "Cities",
     description: "Create, edit and manage cities and their details.",
     icon: Building2,
+    ready: true,
+    allowedRoles: ADMIN_ROLES,
+  },
+  {
+    href: "/sites/admin/representatives",
+    title: "Representatives",
+    description: "Manage city representatives and contact details.",
+    icon: UserCog,
     ready: true,
     allowedRoles: ADMIN_ROLES,
   },
